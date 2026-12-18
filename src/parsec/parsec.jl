@@ -4,7 +4,7 @@ module PARSEC
 # imports from parent module
 using ..StellarTracks: AbstractTrack, AbstractTrackSet, AbstractTrackLibrary,
                        uniqueidx, _generic_trackset_interp, _pchip_svector, _top_down_indices, _amr, _isochrone_masses, _coverage_flags, AMR, _flatten,
-                       _supported_masses, PARSECChemistry
+                       _supported_masses, PARSECChemistry, Mbol, logL
 import ..StellarTracks: mass, post_rgb, isochrone, gridname
 import ..StellarTracks: X, Y, Z, MH, FeH, alphaFe, chemistry # X_phot, Y_phot, Z_phot
 
@@ -43,7 +43,7 @@ const eep_idxs = NamedTuple{keys(eep_lengths)}((1, (cumsum(values(eep_lengths)[b
 # Column names for the stellar evolutionary tracks;
 # units are log[yr], solar masses, log[K], bolometric mag, solar surface gravity (cgs)
 # logAge in HB files stars from the ZAHB. Mbol and logg are calculated from parsec output as
-# Mbol = 4.77 - 2.5 * log L
+# Mbol = 4.77 - 2.5 * log L (converted on load to the IAU scale; see `file_mbol_sun`)
 # log g = -10.616 + log mass + 4.0 * log Teff - log L
 const track_header = SVector{6, String}("logAge", "mass", "logTe", "Mbol", "logg", "C_O")
 const track_header_symbols = Tuple(Symbol.(i) for i in track_header)
@@ -62,6 +62,12 @@ curve through its neighbors; its EEP ages fold the age-mass relations and produc
 const excluded_masses = track_type[0.25, 0.3, 0.3, 0.3, 0.3, 0.3, 0.3, 0.3, 0.25, 0.25, 0.25, 0.25, 0.25, 0.25, 0.25]
 """Order of the SVector components returned by the `interps` of PARSEC track sets."""
 const interp_names = (:logTe, :Mbol, :logg, :C_O)
+"""Solar bolometric magnitude of the `Mbol` column in the PARSEC track files, which were written by padova_tracks as
+`Mbol = 4.77 - 2.5 log L`. Track data are converted on load to the IAU 2015 scale of `BolometricCorrections.Mbol`
+(4.74), which the bolometric correction grids assume; otherwise all magnitudes would be 0.03 mag too faint."""
+const file_mbol_sun = 4.77
+# Track data with `Mbol` converted from the track files' scale to the IAU 2015 scale
+_iau_mbol(t::Table) = Table(t; Mbol = Mbol.(logL.(t.Mbol, file_mbol_sun)))
 # Data download, organization, file parsing, etc.
 include("init.jl")
 
@@ -80,7 +86,7 @@ julia> track = StellarTracks.PARSEC.PARSECTrack(0.0001, 0.15)
 PARSECTrack with M_ini=0.15, MH=-2.19172, Z=0.0001, Y=0.248678, X=0.751222.
 
 julia> track(7.0) # interpolate track at log10(age [yr]) = 7
-(logTe = 3.600922576598152, Mbol = 8.466677819135064, logg = 4.457190549383109, C_O = 0.0)
+(logTe = 3.600922576598152, Mbol = 8.436677819135063, logg = 4.457190549383109, C_O = 0.0)
 ```
 """
 struct PARSECTrack{A,B,C} <: AbstractTrack
@@ -93,9 +99,8 @@ function PARSECTrack(filename::AbstractString) # Constructor from filename, raw 
     @argcheck isfile(filename)
     props = file_properties(filename)
     # Load data file into table
-    data = CSV.read(filename, Table;
-                    skipto = 2, header = Vector(track_header), types = track_type,
-                    select = SVector(select_columns))
+    data = _iau_mbol(CSV.read(filename, Table; skipto = 2, header = Vector(track_header), types = track_type,
+                              select = SVector(select_columns)))
     # Construct interpolator as a function of proper age
     # itp = interpolate((exp10.(data.logAge),), [SVector(values(i)[2:end]) for i in data], Gridded(Linear()))
     itp = CubicSpline([SVector(values(i)[2:end]) for i in data], exp10.(data.logAge);
@@ -222,8 +227,8 @@ function PARSECTrackSet(data::Table, Z::Number)
     masses = _supported_masses(itps, data.m_ini)
     return PARSECTrackSet(eeps, amrset, itps, (Z = Z, masses = masses, coverage = _coverage_flags(itps)))
 end
-# The PARSEC table at `path` without the tracks of initial mass `excluded`, with corrected post-RGB EEPs
-_parsec_table(path, excluded) = (t = JLD2.load_object(path); _fix_post_rgb_eeps(t[t.m_ini .!= excluded]))
+# The PARSEC table at `path` without the tracks of initial mass `excluded`, with corrected post-RGB EEPs and IAU `Mbol`
+_parsec_table(path, excluded) = (t = JLD2.load_object(path); _fix_post_rgb_eeps(_iau_mbol(t[t.m_ini .!= excluded])))
 function PARSECTrackSet(@nospecialize(zval::Number))
     idx = findfirst(≈(zval), zgrid) # Validate against zgrid
     if isnothing(idx)
@@ -307,8 +312,8 @@ Interpolates properties of the stellar tracks in the library at the requested lo
  - `eep`: Equivalent evolutionary points
  - `m_ini`: Initial stellar masses, in units of solar masses.
  - `logTe`: Base-10 logarithm of the effective temperature [K] of the stellar model.
- - `Mbol`: Bolometric luminosity of the stellar model.
- - `logg`: Surface gravity of the stellar model calculated as `-10.616 + log10(mass) + 4 * logTe - (4.77 - Mbol) / 2.5`.
+ - `Mbol`: Bolometric magnitude of the stellar model on the IAU 2015 scale, `4.74 - 2.5 * log10(L / L⊙)`.
+ - `logg`: Surface gravity of the stellar model calculated as `-10.616 + log10(mass) + 4 * logTe - (4.74 - Mbol) / 2.5`.
  - `C_O`: Photospheric C/O ratio (the ZAMS value is used before the TP-AGB).
 """
 isochrone(p::PARSECLibrary, logAge::Number, mh::Number) # Falls back to generic method in StellarTracks.jl

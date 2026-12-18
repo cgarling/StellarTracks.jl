@@ -12,6 +12,8 @@ bcg = MISTv1BCGrid("JWST")
 @test gridname(PARSECLibrary) isa String
 
 @testset "PARSEC" begin
+    # Track files store Mbol = 4.77 - 2.5 logL; loaded data use the IAU 2015 scale (4.74) assumed by the BC grids
+    @test PARSEC._iau_mbol(Table(Mbol = [4.77, -0.23])).Mbol ≈ [4.74, -0.26]
     @testset "PARSECTrack + PARSECTrackSet" begin
         # Test PARSECTrack() constructor; inefficient as currently implemented
         # because it requires loading an entire PARSECTrackSet, but convenient
