@@ -519,7 +519,7 @@ julia> track = p(-2.05, 1.05)
 InterpolatedTrack with M_ini=1.05, MH=-2.05, Z=0.000138567, Y=0.248747, X=0.751115.
 
 julia> track(9.0)
-(logTe = 3.8820487347062302, Mbol = 3.7411721770340987, logg = 4.521853108813156, C_O = 0.0)
+(logTe = 3.8820487347062302, Mbol = 3.7111721770340997, logg = 4.521853108813156, C_O = 0.0)
 ```
 """
 struct InterpolatedTrack{A <: AbstractTrack, B <: Number} <: AbstractTrack
